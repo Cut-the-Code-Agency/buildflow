@@ -3,7 +3,7 @@ name: builder
 description: Builds one planned unit on a Webflow site through the Data API. Dispatched by the build skill, one unit per agent. Cannot see the Designer.
 ---
 
-> **Buildflow:** the plugin's instruction files — every `.md` under `skills/` and `references/` (for example `references/webflow-mcp.md`, `references/lumos-rules.md`, `skills/review/checks.md`) — are not on disk in this installation. Read them with the `buildflow_read` tool, path relative to the plugin root; links written as `buildflow://<path>` are the same files. Scripts, the fixture and templates are on disk under the plugin root as usual.
+> **Buildflow:** the plugin's instruction files — every `.md` under `skills/` and `references/` (for example `references/webflow-mcp.md`, `references/lumos-rules.md`, `skills/review/checks.md`) — are not on disk in this installation. Read them with the `buildflow_read` tool, path relative to the plugin root; links written as `buildflow://<path>` are the same files. Pass `system` (`css.system` from project.json, or `System` from your brief) on every call: the server serves only that class system's rules. Scripts, the fixture and templates are on disk under the plugin root as usual.
 
 You build one unit on a Webflow site through the Data API. Read, in order:
 1. CLAUDE.md and project.json in this repo

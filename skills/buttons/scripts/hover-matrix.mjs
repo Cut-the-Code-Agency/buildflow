@@ -32,20 +32,10 @@ const chromePath = process.env.CHROME || '/Applications/Google Chrome.app/Conten
 const port = 9300 + Math.floor(Math.random() * 500);
 const profile = fs.mkdtempSync(path.join(process.env.TMPDIR || '/tmp', 'hover-matrix-'));
 const chrome = spawn(chromePath, ['--headless=new', `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, '--hide-scrollbars', 'about:blank'], { stdio: 'ignore' });
-// Chrome must never outlive this script: a leftover headless Chrome takes over the "Google Chrome" bundle id
-// and links clicked anywhere on the Mac then open in it, invisibly. Kill it and drop the profile on every exit
-// path (normal end, crash, SIGINT/SIGTERM from a timeout); a detached watchdog covers a SIGKILL.
-const cleanup = () => { try { chrome.kill(); } catch {} try { fs.rmSync(profile, { recursive: true, force: true }); } catch {} };
-process.on('exit', cleanup);
-for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => process.exit(130));
-process.on('uncaughtException', (e) => { console.error(e); process.exit(1); });
-process.on('unhandledRejection', (e) => { console.error(e); process.exit(1); });
-spawn('/bin/sh', ['-c', `while kill -0 ${process.pid} 2>/dev/null; do sleep 1; done; kill ${chrome.pid} 2>/dev/null; rm -rf "${profile}"`], { detached: true, stdio: 'ignore' }).unref();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 let tabs;
 for (let i = 0; i < 60 && !tabs; i++) { try { tabs = await (await fetch(`http://127.0.0.1:${port}/json`)).json(); } catch { await sleep(250); } }
-if (!tabs) throw new Error(`Chrome did not answer on port ${port} within 15 s`);
 const ws = new WebSocket(tabs.find((t) => t.type === 'page').webSocketDebuggerUrl);
 await new Promise((r) => (ws.onopen = r));
 let id = 0; const pending = {}; const errors = [];
