@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
-"""PreToolUse guard for Webflow mutations, on live sites only.
+"""PreToolUse guard for Webflow mutations: on live sites, and for Shared Library actions on every site.
 
 A site that is still being built ("production": false, the default for a new client repo) passes
-untouched. At launch "production" flips to true and the guard is on: changing something that
+untouched, except for Shared Library actions (below). At launch "production" flips to true and the guard is on: changing something that
 already exists asks the user first, in plain Dutch, with what changes, where it shows, when
 visitors see it and how to undo it:
 - editing, renaming or removing a style; updating, renaming or deleting a variable;
 - removing a prop or a variant, changing prop defaults, unregistering a component;
 - removing elements; replacing site or page custom code or scripts.
 Creating new styles, elements, variables, props and variants never asks.
+Shared Library actions that replace or remove components on other sites (share, install/update,
+push, uninstall, settings) ask on every site, live or not: a site in build can feed live sites.
 The question is a confirmation of what Claude has just explained in the chat (references/guard.md),
 not the explanation itself. Fails closed: when project.json cannot be read, the site counts as live.
 """
@@ -25,6 +27,21 @@ ASK = {
     "update_prop",
     "set_page_freeform_code", "set_page_scripts", "clear_page_scripts",
 }
+# Asked on every site, also while "production" is false (references/library-sites.md "Through the API").
+LIBRARY_ASK = {
+    "share_library": "De library delen: er komt een nieuwe versie klaar voor alle sites die haar installeren",
+    "install_library": "De library op deze site installeren of bijwerken: de library-componenten worden vervangen door de nieuwe versie",
+    "push_library_updates": "De nieuwe library-versie naar de installerende sites sturen: hun library-componenten worden vervangen",
+    "uninstall_library": "De library van deze site verwijderen",
+    "update_library_settings": "De deel-instellingen van de library wijzigen (delen stoppen of hervatten, automatisch installeren)",
+}
+ASK |= set(LIBRARY_ASK)
+UNDO = "opnieuw aanpassen, of een back-up terugzetten (Site settings › Backups)"
+LIBRARY_UNDO = {
+    "uninstall_library": "de library opnieuw installeren, of een back-up van deze site terugzetten (Site settings › Backups)",
+    "update_library_settings": "de instelling met dezelfde actie terugzetten",
+}
+LIBRARY_UNDO_DEFAULT = "op de library-site de vorige stand herstellen en opnieuw delen, of per site een back-up terugzetten (Site settings › Backups)"
 TARGET_KEYS = ("style_name", "new_name", "variable_id", "component_id", "script_id", "page_id", "site_id", "id")
 
 # CSS property -> plain word, first match wins.
@@ -89,6 +106,14 @@ def lookup(kind, wanted):
     return hit or {"name": wanted}
 
 
+def site_name(site_id):
+    """Quoted site name from project.json (`site`); "id <id>" for any other site (installers are ids only)."""
+    s = project.get("site")
+    if isinstance(s, dict) and s.get("id") == site_id and s.get("name"):
+        return f"'{s['name']}'"
+    return f"id {site_id}"
+
+
 def group(props):
     words = []
     for p in props:
@@ -106,6 +131,15 @@ def target(v):
 def explain(k, v):
     """One plain line per change, plus where it shows."""
     t = target(v)
+    if k in LIBRARY_ASK:
+        sites = [s for s in (v.get("site_ids") or [v.get("site_id")]) if s]
+        if k in ("share_library", "push_library_updates") and not v.get("site_ids"):
+            where = "elke site die de library installeert"
+        elif sites:
+            where = "site " + ", ".join(site_name(s) for s in sites)
+        else:
+            where = "de site van deze library-actie"
+        return LIBRARY_ASK[k], where
     if k == "update_style":
         props = [p.get("property_name") for p in v.get("properties", []) if isinstance(p, dict)]
         rm = v.get("remove_properties", [])
@@ -164,12 +198,25 @@ def main():
         payload = json.load(sys.stdin)
     except Exception:
         return
-    if load_project() and not project.get("production", True):
-        return
+    live = not load_project() or project.get("production", True)
     hits = []
     walk(payload.get("tool_input", {}), hits)
+    if not live:
+        hits = [(k, v) for k, v in hits if k in LIBRARY_ASK]
     if not hits:
         return
+    library = [k for k, _ in hits if k in LIBRARY_ASK]
+    undos = [] if len(library) == len(hits) else [UNDO]
+    for k in library:
+        u = LIBRARY_UNDO.get(k, LIBRARY_UNDO_DEFAULT)
+        if u not in undos:
+            undos.append(u)
+    if len(library) == len(hits):
+        head = "⚠️ Shared Library: dit raakt ook andere sites."
+    elif library:
+        head = "⚠️ Live site: Claude wil iets aanpassen dat al bestaat. Een deel is een Shared Library-actie: die raakt ook andere sites."
+    else:
+        head = "⚠️ Live site: Claude wil iets aanpassen dat al bestaat."
     whats, wheres = [], []
     for k, v in hits:
         what, where = explain(k, v)
@@ -177,11 +224,11 @@ def main():
         if where not in wheres:
             wheres.append(where)
     reason = (
-        "⚠️ Live site: Claude wil iets aanpassen dat al bestaat.\n\n"
+        head + "\n\n"
         "Wat verandert:\n  • " + "\n  • ".join(whats) + "\n"
         "Waar je het ziet: " + "; ".join(wheres) + ".\n"
         "Wanneer: bezoekers zien het pas na Publish.\n"
-        "Terugdraaien: opnieuw aanpassen, of een back-up terugzetten (Site settings › Backups).\n\n"
+        "Terugdraaien: " + "; ".join(undos) + ".\n\n"
         "Claude hoort vlak hiervoor in de chat te hebben uitgelegd welke pagina's en onderdelen dit raakt. "
         "Zie je die uitleg niet, of snap je hem niet? Kies Deny en vraag het.\n\n"
         "Voor developers: " + " | ".join(technical(k, v) for k, v in hits)
